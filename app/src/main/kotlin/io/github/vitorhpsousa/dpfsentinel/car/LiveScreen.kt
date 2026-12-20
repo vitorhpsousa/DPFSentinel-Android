@@ -114,7 +114,8 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
         }
         out += Pair(
             "EGT ${u.temp(r?.egt ?: Double.NaN)} · DPF ΔP ${n(r?.diffPressure ?: Double.NaN, 0)} hPa",
-            "${u.distance(r?.sinceRegen ?: Double.NaN)} since the last regen",
+            "Coolant ${u.temp(r?.coolant ?: Double.NaN)} · Intercooler ${u.temp(r?.intercooler ?: Double.NaN)} · ${n(r?.batteryV ?: Double.NaN, 1)} V\n" +
+                "${u.distance(r?.sinceRegen ?: Double.NaN)} since the last regen",
         )
         // An automatic start that failed since this screen opened (AutoStart records why).
         val autoFailed = !s.running && prefs.autoLastTime >= openedAt && !prefs.autoLastResult.startsWith("ok")
@@ -136,7 +137,7 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
         val pane = Pane.Builder()
         rows(s).take(limit.coerceAtLeast(1)).forEach { (title, text) ->
             val b = Row.Builder().setTitle(title)
-            if (text.isNotEmpty()) b.addText(text)
+            if (text.isNotEmpty()) text.split("\n").forEach { b.addText(it) }
             if (title.startsWith("Soot ") && !isOld(s) && s.row != null && !s.row.soot.isNaN()) {
                 b.setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_dot)).setTint(zoneColor(s.sootZone)).build())
             }
