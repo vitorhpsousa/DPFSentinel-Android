@@ -204,6 +204,7 @@ class LoggerService : Service() {
         var lastEvent = ""
         var lastAlert = ""
         var lastCarMs = 0L   // last row with any decoded PID; the session starts the clock
+        var notConnectedSpoken = false
         var adapterReached = false   // the adapter answered in this session (the car may still be asleep)
         val t0Elapsed = t0
         var crashed = false
@@ -350,6 +351,12 @@ class LoggerService : Service() {
                 if (now - maxOf(lastCarMs, ext) >= idleLimit) {
                     stopReason = "Stopped: no data from the car for ${idleLimit / 60_000} min"
                     break
+                }
+                // Started by itself (car Bluetooth) but the adapter hasn't answered after a while: say so
+                // once through the car's speakers, so the driver knows this drive isn't being logged.
+                if (autoSession && !adapterReached && !notConnectedSpoken && now >= NOT_CONNECTED_SPEAK_MS) {
+                    notConnectedSpoken = true
+                    if (prefs.speakAlerts) (application as DpfApp).speaker.say(Messages.NOT_CONNECTED)
                 }
                 if (!elm.connected()) {
                     if (now - lastReconnect >= RECONNECT_MS) {
@@ -593,6 +600,7 @@ class LoggerService : Service() {
         private const val BLANK_ROWS_REINIT = 10
         private const val BLANK_ROWS_RECONNECT = 30
         private const val IDLE_STOP_MS = 10 * 60_000L
+        const val NOT_CONNECTED_SPEAK_MS = 45_000L
         const val AUTO_GIVE_UP_MS = 3 * 60_000L
         private const val EXTRA_AUTO = "auto"
         private const val EXTRA_GIVE_UP = "giveUpMs"

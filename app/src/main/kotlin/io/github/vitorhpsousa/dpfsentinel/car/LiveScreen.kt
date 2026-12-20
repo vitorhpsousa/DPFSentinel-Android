@@ -9,11 +9,12 @@ import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
-import androidx.car.app.model.Pane
-import androidx.car.app.model.PaneTemplate
-import androidx.car.app.model.Row
+import androidx.car.app.model.GridItem
+import androidx.car.app.model.GridTemplate
+import androidx.car.app.model.ItemList
 import androidx.car.app.model.Template
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -31,7 +32,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-// The Android Auto screen: soot, next regen, temperatures and link status on a PaneTemplate.
+// The Android Auto screen: soot, next regen, temperatures and battery as a grid of tiles.
 // Hosts limit how often a template may change, so it is re-sent at most every 2 s and only
 // when the text on it changed.
 class LiveScreen(carContext: CarContext) : Screen(carContext) {
@@ -51,7 +52,7 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
                         CarToast.makeText(carContext, s.lastAlert.substringBefore('\n'), CarToast.LENGTH_LONG).show()
                     }
                     lastAlert = s.lastAlert
-                    val key = rows(s).joinToString("|") { it.first + "/" + it.second } + s.running + s.sootZone
+                    val key = rows(s).joinToString("|") { it.first + "/" + it.second } + s.running + s.sootZone + statusLine(s)
                     if (key != lastKey) {
                         lastKey = key
                         snap = s
@@ -85,7 +86,7 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
 
     private fun n(v: Double, d: Int) = if (v.isNaN()) "--" else String.format(Locale.US, "%.${d}f", v)
 
-    /** (title, text) per row, most important first. */
+    /** (label, value) per grid tile, most important first. */
     private fun rows(s: Snapshot): List<Pair<String, String>> {
         // Same rule as the phone: not live = the last reading, said so, without the coloured dot.
         val old = isOld(s)
@@ -94,34 +95,30 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
         val soot = r?.soot ?: Double.NaN
         val zoneWord = when (s.sootZone) { 2 -> "HIGH"; 1 -> "rising"; else -> "OK" }
         val out = ArrayList<Pair<String, String>>()
-        val at = if (old) java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(java.util.Date(s.lastRowAtMs)) else ""
-        val sootRow = Pair(
-            if (soot.isNaN()) "Soot --" else if (old) "Soot ${n(soot, 1)} g · last reading, $at" else "Soot ${n(soot, 1)} g · $zoneWord",
-            if (s.triggerG.isNaN()) "" else "This car regenerates at about ${n(s.triggerG, 1)} g",
-        )
-        // During a regen its message leads, in the same words as the phone and the notifications
-        // and without readings; the soot row follows.
+        out += Pair(if (soot.isNaN()) "Soot" else "Soot · $zoneWord", if (soot.isNaN()) "--" else "${n(soot, 1)} g")
         if (s.regenPaused) {
-            out += Pair(Messages.REGEN_PAUSED, "")
-            out += sootRow
+            out += Pair("Regen", "On hold")
         } else if (s.regenActive) {
             val mins = if (s.regenStartedAtMs > 0) (SystemClock.elapsedRealtime() - s.regenStartedAtMs) / 60000 else 0
-            out += Pair(Messages.REGEN_TICK + " $mins min", Messages.REGEN_START)
-            out += sootRow
+            out += Pair("Regen running", "$mins min")
         } else {
-            out += sootRow
-            out += Pair("Next regen: ${s.estimate}", if (s.estNotSoon) "Estimate shows from 12 g of soot" else if (s.estFromLiveRate) "From this cycle's soot rate" else "")
+            out += Pair("Next regen", s.estimate)
         }
-        out += Pair(
-            "EGT ${u.temp(r?.egt ?: Double.NaN)} · DPF ΔP ${n(r?.diffPressure ?: Double.NaN, 0)} hPa",
-            "Coolant ${u.temp(r?.coolant ?: Double.NaN)} · Intercooler ${u.temp(r?.intercooler ?: Double.NaN)} · ${n(r?.batteryV ?: Double.NaN, 1)} V\n" +
-                "${u.distance(r?.sinceRegen ?: Double.NaN)} since the last regen",
-        )
-        // An automatic start that failed since this screen opened (AutoStart records why).
-        val autoFailed = !s.running && prefs.autoLastTime >= openedAt && !prefs.autoLastResult.startsWith("ok")
-        out += if (autoFailed) Pair("Logging didn't start by itself", "Tap Start logging, or open DPF Sentinel on the phone once")
-        else Pair(s.status, if (s.running && s.idleBlockage) "High DPF pressure at idle" else "")
+        out += Pair("EGT", u.temp(r?.egt ?: Double.NaN))
+        out += Pair("DPF ΔP", "${n(r?.diffPressure ?: Double.NaN, 0)} hPa")
+        out += Pair("Coolant", u.temp(r?.coolant ?: Double.NaN))
+        out += Pair("Intercooler", u.temp(r?.intercooler ?: Double.NaN))
+        out += Pair("Since regen", u.distance(r?.sinceRegen ?: Double.NaN))
+        out += Pair("Battery", "${n(r?.batteryV ?: Double.NaN, 1)} V")
         return out
+    }
+
+    /** One line under the title: why nothing is live, else the logger's status. */
+    private fun statusLine(s: Snapshot): String {
+        val autoFailed = !s.running && prefs.autoLastTime >= openedAt && !prefs.autoLastResult.startsWith("ok")
+        if (autoFailed) return "Logging didn't start. Tap Start logging."
+        if (isOld(s)) return "Last reading, " + java.text.SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(java.util.Date(s.lastRowAtMs))
+        return s.status
     }
 
     private fun isOld(s: Snapshot) = (s.row == null || s.stale) && s.lastRow != null && s.lastRowAtMs > 0
@@ -131,28 +128,28 @@ class LiveScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): Template {
         val s = snap
         val limit = runCatching {
-            carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_PANE)
-        }.getOrDefault(4)
+            carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_GRID)
+        }.getOrDefault(6)
 
-        val pane = Pane.Builder()
-        rows(s).take(limit.coerceAtLeast(1)).forEach { (title, text) ->
-            val b = Row.Builder().setTitle(title)
-            if (text.isNotEmpty()) text.split("\n").forEach { b.addText(it) }
-            if (title.startsWith("Soot ") && !isOld(s) && s.row != null && !s.row.soot.isNaN()) {
-                b.setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_dot)).setTint(zoneColor(s.sootZone)).build())
-            }
-            pane.addRow(b.build())
+        val list = ItemList.Builder()
+        rows(s).take(limit.coerceAtLeast(1)).forEach { (label, value) ->
+            val dot = label.startsWith("Soot") && !isOld(s) && s.row != null && !s.row.soot.isNaN()
+            val icon = CarIcon.Builder(IconCompat.createWithResource(carContext, R.drawable.ic_dot))
+                .setTint(if (dot) zoneColor(s.sootZone) else CarColor.DEFAULT).build()
+            list.addItem(
+                GridItem.Builder().setTitle(value).setText(label).setImage(icon, GridItem.IMAGE_TYPE_ICON).build(),
+            )
         }
-        pane.addAction(
-            if (s.running) {
-                Action.Builder().setTitle("Stop logging").setOnClickListener { LoggerService.stop(carContext) }.build()
-            } else {
-                Action.Builder().setTitle("Start logging").setBackgroundColor(CarColor.GREEN).setOnClickListener { startLogging() }.build()
-            },
-        )
-        return PaneTemplate.Builder(pane.build())
+        val action = if (s.running) {
+            Action.Builder().setTitle("Stop").setOnClickListener { LoggerService.stop(carContext) }.build()
+        } else {
+            Action.Builder().setTitle("Start").setBackgroundColor(CarColor.GREEN).setOnClickListener { startLogging() }.build()
+        }
+        return GridTemplate.Builder()
+            .setSingleList(list.build())
             .setHeaderAction(Action.APP_ICON)
-            .setTitle("DPF Sentinel")
+            .setTitle(statusLine(s).take(40))
+            .setActionStrip(ActionStrip.Builder().addAction(action).build())
             .build()
     }
 
