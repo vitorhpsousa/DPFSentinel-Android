@@ -145,6 +145,9 @@ fun SettingsTab(s: Snapshot) {
         TelegramCard(s, units)
 
         HorizontalDivider()
+        DriveCard()
+
+        HorizontalDivider()
         AutoLogCard()
 
         HorizontalDivider()
