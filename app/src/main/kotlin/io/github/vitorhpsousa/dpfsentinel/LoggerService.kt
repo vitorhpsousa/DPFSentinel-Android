@@ -101,6 +101,7 @@ class LoggerService : Service() {
             return START_NOT_STICKY
         }
         val giveUp = intent?.getLongExtra(EXTRA_GIVE_UP, 0L) ?: 0L
+        val announce = intent?.getBooleanExtra(EXTRA_ANNOUNCE, false) ?: false
         // The app coming on screen during a session only adds GPS: it is not a new start by hand.
         val addGps = intent?.getBooleanExtra(EXTRA_ADD_GPS, false) ?: false
         if (addGps && !running) {   // the session ended just before the request arrived
@@ -109,6 +110,7 @@ class LoggerService : Service() {
         }
         AutoStart.clearNotification(this)
         if (!auto && !addGps) autoSession = false
+        if (running && announce) announce()
         // A plain Start (the button) waits the full time.
         if (running && !auto && !addGps && giveUp == 0L) { firstContactLimitMs = 0L; startedHow = "by hand" }
         if (!running) {
@@ -116,6 +118,7 @@ class LoggerService : Service() {
             // Straight away, so the screens don't offer Start again while the worker gets going.
             LiveState.update { it.copy(running = true, status = "Starting…") }
             autoSession = auto
+            announceAt = if (announce) SystemClock.elapsedRealtime() + NOT_CONNECTED_SPEAK_MS else 0L
             firstContactLimitMs = if (giveUp > 0L) giveUp else if (auto) AUTO_GIVE_UP_MS else 0L
             running = true
             wakeLock?.let { if (it.isHeld) it.release() }   // never two: the older one would be held for hours
@@ -356,9 +359,11 @@ class LoggerService : Service() {
                     stopReason = "Stopped: no data from the car for ${idleLimit / 60_000} min"
                     break
                 }
-                // Started by itself (car Bluetooth) but the adapter hasn't answered after a while: say so
-                // once through the car's speakers, so the driver knows this drive isn't being logged.
-                if (autoSession && !adapterReached && !notConnectedSpoken && now >= NOT_CONNECTED_SPEAK_MS) {
+                // Only when the phone is in the car (car Bluetooth or Android Auto triggered it, see announce())
+                // and the adapter still hasn't answered: say so once through the car's speakers.
+                // A daily-time or adapter-in-range start never speaks: nobody is in the car then.
+                val due = announceAt
+                if (due > 0L && !adapterReached && !notConnectedSpoken && SystemClock.elapsedRealtime() >= due) {
                     notConnectedSpoken = true
                     if (prefs.speakAlerts) (application as DpfApp).speaker.say(Messages.NOT_CONNECTED)
                 }
@@ -613,6 +618,7 @@ class LoggerService : Service() {
         const val AUTO_GIVE_UP_MS = 3 * 60_000L
         private const val EXTRA_AUTO = "auto"
         private const val EXTRA_GIVE_UP = "giveUpMs"
+        private const val EXTRA_ANNOUNCE = "announce"
         private const val EXTRA_ADD_GPS = "addGps"
 
         /** After Stop is tapped, opening the app does not restart logging for this long (Start always does). */
@@ -627,6 +633,12 @@ class LoggerService : Service() {
         // A trigger while a session is still looking for the car: when (elapsedRealtime) and for how long.
         @Volatile private var extendAtElapsed = 0L
         @Volatile private var extendLimitMs = 0L
+
+        /** The car (Bluetooth or Android Auto) is here: if the adapter stays silent, say so out loud. */
+        @Volatile private var announceAt = 0L
+        fun announce() {
+            if (announceAt == 0L) announceAt = SystemClock.elapsedRealtime() + NOT_CONNECTED_SPEAK_MS
+        }
 
         fun extend(giveUpMs: Long) {
             extendLimitMs = maxOf(giveUpMs, AUTO_GIVE_UP_MS)
@@ -650,11 +662,11 @@ class LoggerService : Service() {
          * [auto] marks a start nobody tapped (see AutoStart): car data only, and a shorter give-up.
          * [giveUpMs] > 0: stop if the car has not answered once within that time.
          */
-        fun start(context: Context, auto: Boolean = false, giveUpMs: Long = 0L) {
+        fun start(context: Context, auto: Boolean = false, giveUpMs: Long = 0L, announce: Boolean = false) {
             if (!auto) Prefs(context).stoppedAt = 0L
             ContextCompat.startForegroundService(
                 context,
-                Intent(context, LoggerService::class.java).putExtra(EXTRA_AUTO, auto).putExtra(EXTRA_GIVE_UP, giveUpMs),
+                Intent(context, LoggerService::class.java).putExtra(EXTRA_AUTO, auto).putExtra(EXTRA_GIVE_UP, giveUpMs).putExtra(EXTRA_ANNOUNCE, announce),
             )
         }
 
