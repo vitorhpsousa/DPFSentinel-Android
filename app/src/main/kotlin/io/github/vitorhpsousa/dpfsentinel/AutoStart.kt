@@ -34,7 +34,10 @@ object AutoStart {
         val prefs = Prefs(app)
         if (!prefs.autoLog) return ""
         val live = LiveState.state.value
+        // Only these two mean the phone is in the car: the "not connected" voice is for them alone.
+        val inCar = reason == "car Bluetooth" || reason == "Android Auto"
         if (live.running) {
+            if (inCar) LoggerService.announce()
             // Already trying: a trigger means the car is probably here now, so the session that is
             // still looking for it must not give up on its old clock (opened at home, then driven off).
             // Not for the adapter's own trigger: it re-appears every time the app lets go of it,
@@ -60,7 +63,7 @@ object AutoStart {
             return failed(app, "$reason: the Nearby devices permission is off")
         }
         return try {
-            LoggerService.start(app, auto = true, giveUpMs = giveUpMs)
+            LoggerService.start(app, auto = true, giveUpMs = giveUpMs, announce = inCar)
             Log.i(TAG, "started ($reason)")
             prefs.autoLastTime = System.currentTimeMillis()
             prefs.autoLastResult = "ok ($reason)"

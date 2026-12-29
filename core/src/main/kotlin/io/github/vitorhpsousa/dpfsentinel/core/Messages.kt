@@ -15,6 +15,7 @@ object Messages {
     /** Logging stopped (Stop, phone left the car) with a regen still open: nobody saw how it ended. */
     const val REGEN_UNSEEN_END = "Logging stopped while the filter was still cleaning, so it is not known whether it finished."
     const val REGEN_PAUSED = "Filter cleaning is on hold."
+    const val NOT_CONNECTED = "DPF Sentinel is not connected. Press the Bluetooth button to log the drive."
     const val REGEN_RESUMED = "Filter cleaning carried on."
     const val REGEN_TICK = "Filter cleaning in progress."
 
